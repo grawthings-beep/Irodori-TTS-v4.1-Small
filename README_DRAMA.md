@@ -69,10 +69,12 @@ bash scripts/launch_drama.sh
 nginxの設定が`listen 7861` / `proxy_pass http://localhost:7860`の場合、Dramaを空いている7860で起動すると、既存の公開7861から接続できます。ビルドが完了している場合は次を実行します。
 
 ```bash
-cd /workspace/Irodori-TTS-v4.1-Small && git pull --ff-only && DRAMA_PORT=7860 bash scripts/launch_drama.sh --ui-only
+cd /workspace/Irodori-TTS-v4.1-Small && git pull --ff-only && DRAMA_PORT=7860 DRAMA_PUBLIC_PORT=7861 bash scripts/launch_drama.sh --ui-only
 ```
 
 この場合、ブラウザーで開くのは**7861**です。7860でIrodoriが起動している場合は共用できないので、両画面を使うときは上記の標準構成（Irodori 7860、Drama 7862）にしてください。起動前にポートが空いているか検査します。
+
+`DRAMA_PORT`はアプリの待受、`DRAMA_PUBLIC_PORT`はブラウザーから開く番号です。RunPodではこの番号からHTTPSの公開URLを生成してGradioに渡します。nginxが内部通信をHTTPとして転送しても、ログインやCSSのURLがHTTPにならないようにします。独自ドメインの場合は`DRAMA_PUBLIC_URL=https://...`で公開URLを指定できます。
 
 古い起動処理がダウンロード中で、分割取得に切り替える場合は**別ターミナル**で以下を実行します。このフォルダーのDrama起動処理と子プロセスを停止し、途中ファイルを残して更新版で再開します。
 
@@ -126,6 +128,7 @@ tail -n 80 -F logs/runpod.log
 
 - **`CUDA compiler missing`**：CUDA開発ツールを含むイメージが必要です。上記イメージを確認してください。
 - **`Cannot find empty port` / `Cannot bind Drama UI`**：`ss -ltnp '( sport = :7861 )'`で使用者を確認します。nginxが使っている場合はnginxを停止せず、転送先の空きポートに`DRAMA_PORT`を合わせるか、別のHTTPポートを公開します。起動スクリプトはダウンロードやビルドより前にポートを検査します。
+- **ログインボタンが反応しない / `Unable to preload CSS for http://...`**：HTTPS画面と内部HTTPの取り違えです。上記nginx構成なら`DRAMA_PORT=7860 DRAMA_PUBLIC_PORT=7861`でUIを再起動し、ブラウザーを`Ctrl+Shift+R`で再読み込みします。
 - **GPUメモリ不足**：他方の画面でGPUを解放します。Drama起動前の空きVRAMが12 GiB未満なら明示的に止めます。12 GiBでの動作を保証する検査ではありません。
 - **ビルド中にメモリ不足**：環境変数`DRAMA_BUILD_JOBS=1`で再起動します。標準は利用可能なCPU・メモリからの自動調整です。指定値があればそちらを優先します。
 - **ダウンロード失敗**：同じコマンドを再実行すると途中から再開します。容量不足なら`/workspace`のVolumeを増やしてください。

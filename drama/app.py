@@ -222,6 +222,19 @@ def build_ui():
     return demo.queue(default_concurrency_limit=1, max_size=8)
 
 
+def public_root(server_port):
+    explicit = os.environ.get("DRAMA_PUBLIC_URL") or os.environ.get("GRADIO_ROOT_PATH")
+    if explicit:
+        return explicit.rstrip("/")
+    pod_id = os.environ.get("RUNPOD_POD_ID")
+    if not pod_id:
+        return None
+    public_port = int(os.environ.get("DRAMA_PUBLIC_PORT", server_port))
+    if not 1 <= public_port <= 65535:
+        raise ValueError("DRAMA_PUBLIC_PORT must be between 1 and 65535.")
+    return f"https://{pod_id}-{public_port}.proxy.runpod.net"
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--server-name", default="127.0.0.1")
@@ -233,14 +246,15 @@ def main():
         print("Drama UI OK; no model inference performed.")
         return
     atexit.register(unload)
-    pod_id = os.environ.get("RUNPOD_POD_ID")
-    if pod_id:
-        print(f"Drama: https://{pod_id}-{args.server_port}.proxy.runpod.net", flush=True)
+    root = public_root(args.server_port)
+    if root:
+        print(f"Drama public URL: {root}", flush=True)
     demo.launch(
         server_name=args.server_name,
         server_port=args.server_port,
         share=False,
         auth=load_login(),
+        root_path=root,
         max_file_size="50mb",
         show_error=True,
     )
