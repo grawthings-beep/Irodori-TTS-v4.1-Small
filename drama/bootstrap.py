@@ -76,6 +76,49 @@ def run(*args, cwd=None):
     subprocess.run(list(args), cwd=cwd, check=True)
 
 
+def transfer(url, partial, parallel=False):
+    control = partial.with_name(partial.name + ".aria2")
+    if parallel and shutil.which("aria2c"):
+        connections = int(os.environ.get("DRAMA_DOWNLOAD_CONNECTIONS", "8"))
+        if not 1 <= connections <= 16:
+            raise ValueError("DRAMA_DOWNLOAD_CONNECTIONS must be between 1 and 16.")
+        print(
+            f"Parallel download: up to {connections} connections; existing progress is preserved.",
+            flush=True,
+        )
+        run(
+            "aria2c",
+            "--no-conf",
+            "--continue=true",
+            "--always-resume=true",
+            "--auto-file-renaming=false",
+            "--allow-overwrite=false",
+            "--file-allocation=none",
+            f"--split={connections}",
+            f"--max-connection-per-server={connections}",
+            "--min-split-size=16M",
+            "--max-tries=5",
+            "--retry-wait=2",
+            "--connect-timeout=20",
+            "--timeout=60",
+            "--auto-save-interval=1",
+            "--summary-interval=5",
+            "--enable-color=false",
+            "--console-log-level=warn",
+            "--dir",
+            str(partial.parent),
+            "--out",
+            partial.name,
+            url,
+        )
+    else:
+        if control.exists():
+            raise RuntimeError(
+                "An aria2 download is incomplete. Install aria2 before resuming; keep the .aria2 file."
+            )
+        run("curl", "-fL", "--retry", "3", "--retry-delay", "2", "-C", "-", "-o", str(partial), url)
+
+
 def download(asset, force_verify=False):
     target = STATE / "assets" / asset["name"]
     target.parent.mkdir(parents=True, exist_ok=True)
@@ -83,14 +126,19 @@ def download(asset, force_verify=False):
         verify_existing(target, asset, force=force_verify)
         return target
     partial = target.with_name(target.name + ".part")
-    remaining = max(0, asset["bytes"] - (partial.stat().st_size if partial.exists() else 0))
+    allocated = 0
+    if partial.exists():
+        stat = partial.stat()
+        # Parallel downloads may have holes: their apparent length is not completed progress.
+        allocated = min(stat.st_size, stat.st_blocks * 512) if hasattr(stat, "st_blocks") else 0
+    remaining = max(0, asset["bytes"] - allocated)
     if shutil.disk_usage(target.parent).free < remaining + 2 * 1024**3:
         raise RuntimeError(
             "Not enough free storage for the download. Increase the /workspace volume."
         )
     url = f"https://huggingface.co/{PINS['pack_repo']}/resolve/{PINS['pack_revision']}/{asset['name']}"
     print(f"Downloading {asset['name']}", flush=True)
-    run("curl", "-fL", "--retry", "3", "--retry-delay", "2", "-C", "-", "-o", str(partial), url)
+    transfer(url, partial, parallel=asset["name"].endswith(".gguf"))
     if partial.stat().st_size != asset["bytes"] or sha256(partial) != asset["sha256"]:
         partial.unlink()
         raise RuntimeError(

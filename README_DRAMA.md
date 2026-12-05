@@ -50,6 +50,8 @@ cd /workspace && (test -d Irodori-TTS-v4.1-Small || git clone https://github.com
 
 初回は約9.76 GBのモデルを取得し、speech.cppをCUDA対応でビルドします。`Running on local URL`が出たら **Connect → HTTP Services → Drama / Port 7861** を開きます。UIの起動後、初回生成時にモデルをGPUに読み込みます。
 
+モデルは最大8接続で分割取得します。ログの`DL`が転送速度、`ETA`が残り時間の目安です。速度はPodの回線と配信元に依存します。途中の`.part`と`.part.aria2`は残しておけば再利用します。以前のcurlで途中まで取得した`.part`も引き継ぎます。[aria2の再開仕様](https://aria2.github.io/manual/en/html/aria2c.html#resuming-download)
+
 起動ログに`1/6`〜`6/6`の段階と経過秒数が出ます。`4/6`はモデル取得・検査、`5/6`はCUDAビルドです。初回ビルドは時間がかかりますが、完了したビルドは次回以降に再利用します。並列数はCPUとコンテナの空きメモリから自動で決めます（最大8）。
 
 **Ctrl+Cはログ表示だけを終了**します。サーバーは動き続けます。同じコマンドを再実行してもサーバーを二重起動しません。コード更新を既に起動しているDramaへ反映する場合は、生成終了後に次を実行します。
@@ -58,6 +60,12 @@ cd /workspace && (test -d Irodori-TTS-v4.1-Small || git clone https://github.com
 cd /workspace/Irodori-TTS-v4.1-Small
 python3 scripts/stop_ui.py drama
 bash scripts/launch_drama.sh
+```
+
+古い起動処理がダウンロード中で、分割取得に切り替える場合は**別ターミナル**で以下を実行します。このフォルダーのDrama起動処理と子プロセスを停止し、途中ファイルを残して更新版で再開します。
+
+```bash
+cd /workspace/Irodori-TTS-v4.1-Small && git pull --ff-only && python3 scripts/stop_ui.py drama && bash scripts/launch_drama.sh
 ```
 
 ## 生成する
@@ -108,6 +116,7 @@ tail -n 80 -F logs/runpod.log
 - **GPUメモリ不足**：他方の画面でGPUを解放します。Drama起動前の空きVRAMが12 GiB未満なら明示的に止めます。12 GiBでの動作を保証する検査ではありません。
 - **ビルド中にメモリ不足**：環境変数`DRAMA_BUILD_JOBS=1`で再起動します。標準は利用可能なCPU・メモリからの自動調整です。指定値があればそちらを優先します。
 - **ダウンロード失敗**：同じコマンドを再実行すると途中から再開します。容量不足なら`/workspace`のVolumeを増やしてください。
+- **並列取得で接続が不安定**：`DRAMA_DOWNLOAD_CONNECTIONS=2`または`1`に下げて再起動します。標準は8、指定可能範囲は1〜16です。
 - **演技の間を短くしたい**：任意で`DRAMA_MAX_PAUSE_FRAMES=18`を設定してDramaを再起動します。標準は`0`で間の強制短縮を無効にしています。パックの高速化処理は有効ですが、この追加の間短縮は演技にも影響するため別設定です。
 
 ## 検証範囲

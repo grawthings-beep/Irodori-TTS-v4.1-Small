@@ -20,7 +20,7 @@ nvcc --version
 
 stage "2/6 Checking OS packages"
 missing=()
-for package in git curl ca-certificates ffmpeg build-essential cmake ninja-build; do
+for package in git curl aria2 ca-certificates ffmpeg build-essential cmake ninja-build; do
     if ! dpkg-query -W -f='${Status}' "$package" 2>/dev/null | grep -q 'install ok installed'; then
         missing+=("$package")
     fi

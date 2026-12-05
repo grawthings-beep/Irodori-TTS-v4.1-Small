@@ -65,11 +65,11 @@ class AssetVerificationTests(unittest.TestCase):
     def test_new_download_is_verified_once_then_reused(self):
         self.target.unlink()
 
-        def download_fixture(*args):
-            Path(args[args.index("-o") + 1]).write_bytes(self.payload)
+        def download_fixture(url, partial, parallel):
+            partial.write_bytes(self.payload)
 
         with (
-            patch.object(bootstrap, "run", side_effect=download_fixture),
+            patch.object(bootstrap, "transfer", side_effect=download_fixture),
             patch.object(bootstrap, "sha256", wraps=bootstrap.sha256) as digest,
         ):
             bootstrap.download(self.asset)
@@ -80,6 +80,17 @@ class AssetVerificationTests(unittest.TestCase):
         bootstrap.download(self.asset)
         with self.assertRaisesRegex(RuntimeError, "Checksum"):
             bootstrap.download({**self.asset, "sha256": "0" * 64})
+
+    def test_interrupted_parallel_download_cannot_fall_back_to_sequential_append(self):
+        partial = self.target.with_suffix(".part")
+        partial.with_name(partial.name + ".aria2").write_bytes(b"control fixture")
+        with (
+            patch.object(bootstrap.shutil, "which", return_value=None),
+            patch.object(bootstrap, "run") as run,
+        ):
+            with self.assertRaisesRegex(RuntimeError, "aria2"):
+                bootstrap.transfer("https://example.invalid/model", partial, parallel=True)
+            run.assert_not_called()
 
 
 class BuildResourceTests(unittest.TestCase):
