@@ -22,12 +22,12 @@ runpod/pytorch:1.0.2-cu1281-torch280-ubuntu2404
 | Persistent storage mount path | `/workspace` |
 | Container start command | イメージ既定のまま |
 
-**HTTP Ports** はラベルと番号を別々の欄に入れます。既存の7860・8888を残し、7861を追加します。
+**HTTP Ports** はラベルと番号を別々の欄に入れます。既存の7860・8888を残し、7862を追加します。7861はテンプレートのnginxが使う場合があるため、Dramaの直接待受には使いません。
 
 | Port label | Port number | 用途 |
 | --- | --- | --- |
 | Irodori | `7860` | Irodoriの音声クローン画面 |
-| Drama | `7861` | 今回追加するDramaの画面 |
+| Drama | `7862` | 今回追加するDramaの画面 |
 | Jupyter | `8888` | Jupyter Lab・ターミナル |
 
 **Environment variables**
@@ -36,7 +36,7 @@ runpod/pytorch:1.0.2-cu1281-torch280-ubuntu2404
 | --- | --- |
 | `IRODORI_USER` | `irodori` |
 | `IRODORI_PASSWORD` | 自分で決めたパスワード（Dramaも共通） |
-| `DRAMA_PORT` | `7861` |
+| `DRAMA_PORT` | `7862` |
 
 既に設定済みの認証情報はそのまま使えます。未設定なら起動ログに表示される認証情報を使います。Jupyterの認証は別です。モデル取得にHugging Faceトークンは不要です。
 
@@ -48,7 +48,7 @@ PodのJupyter TerminalまたはWeb Terminalに貼り付けます。既存のチ�
 cd /workspace && (test -d Irodori-TTS-v4.1-Small || git clone https://github.com/grawthings-beep/Irodori-TTS-v4.1-Small.git) && cd Irodori-TTS-v4.1-Small && git pull --ff-only && bash scripts/launch_drama.sh
 ```
 
-初回は約9.76 GBのモデルを取得し、speech.cppをCUDA対応でビルドします。`Running on local URL`が出たら **Connect → HTTP Services → Drama / Port 7861** を開きます。UIの起動後、初回生成時にモデルをGPUに読み込みます。
+初回は約9.76 GBのモデルを取得し、speech.cppをCUDA対応でビルドします。`Running on local URL`が出たら **Connect → HTTP Services → Drama / Port 7862** を開きます。UIの起動後、初回生成時にモデルをGPUに読み込みます。
 
 モデルは最大8接続で分割取得します。ログの`DL`が転送速度、`ETA`が残り時間の目安です。速度はPodの回線と配信元に依存します。途中の`.part`と`.part.aria2`は残しておけば再利用します。以前のcurlで途中まで取得した`.part`も引き継ぎます。[aria2の再開仕様](https://aria2.github.io/manual/en/html/aria2c.html#resuming-download)
 
@@ -61,6 +61,18 @@ cd /workspace/Irodori-TTS-v4.1-Small
 python3 scripts/stop_ui.py drama
 bash scripts/launch_drama.sh
 ```
+
+モデル取得とビルドが完了済みで、UIだけを再起動する場合は`bash scripts/launch_drama.sh --ui-only`を使えます。依存環境の同期・モデル検査・コンパイルを省略します。コード更新で依存関係やエンジンが変わった場合は通常の起動を使ってください。
+
+### 既存の公開7861を使う場合
+
+nginxの設定が`listen 7861` / `proxy_pass http://localhost:7860`の場合、Dramaを空いている7860で起動すると、既存の公開7861から接続できます。ビルドが完了している場合は次を実行します。
+
+```bash
+cd /workspace/Irodori-TTS-v4.1-Small && git pull --ff-only && DRAMA_PORT=7860 bash scripts/launch_drama.sh --ui-only
+```
+
+この場合、ブラウザーで開くのは**7861**です。7860でIrodoriが起動している場合は共用できないので、両画面を使うときは上記の標準構成（Irodori 7860、Drama 7862）にしてください。起動前にポートが空いているか検査します。
 
 古い起動処理がダウンロード中で、分割取得に切り替える場合は**別ターミナル**で以下を実行します。このフォルダーのDrama起動処理と子プロセスを停止し、途中ファイルを残して更新版で再開します。
 
@@ -113,6 +125,7 @@ tail -n 80 -F logs/runpod.log
 実行エンジンはspeech.cpp v0.11.2と対応するggmlに固定しています。固定値は[drama/pins.json](drama/pins.json)を参照してください。IrodoriのPyTorch環境は変更しません。
 
 - **`CUDA compiler missing`**：CUDA開発ツールを含むイメージが必要です。上記イメージを確認してください。
+- **`Cannot find empty port` / `Cannot bind Drama UI`**：`ss -ltnp '( sport = :7861 )'`で使用者を確認します。nginxが使っている場合はnginxを停止せず、転送先の空きポートに`DRAMA_PORT`を合わせるか、別のHTTPポートを公開します。起動スクリプトはダウンロードやビルドより前にポートを検査します。
 - **GPUメモリ不足**：他方の画面でGPUを解放します。Drama起動前の空きVRAMが12 GiB未満なら明示的に止めます。12 GiBでの動作を保証する検査ではありません。
 - **ビルド中にメモリ不足**：環境変数`DRAMA_BUILD_JOBS=1`で再起動します。標準は利用可能なCPU・メモリからの自動調整です。指定値があればそちらを優先します。
 - **ダウンロード失敗**：同じコマンドを再実行すると途中から再開します。容量不足なら`/workspace`のVolumeを増やしてください。

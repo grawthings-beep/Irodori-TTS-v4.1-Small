@@ -225,7 +225,7 @@ def build_ui():
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--server-name", default="127.0.0.1")
-    parser.add_argument("--server-port", type=int, default=7861)
+    parser.add_argument("--server-port", type=int, default=7862)
     parser.add_argument("--check-ui", action="store_true")
     args = parser.parse_args()
     demo = build_ui()
