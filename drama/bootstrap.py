@@ -5,8 +5,10 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import shutil
 import subprocess
+import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -16,22 +18,69 @@ PINS = json.loads(Path(__file__).with_name("pins.json").read_text(encoding="utf-
 
 def sha256(path):
     digest = hashlib.sha256()
+    size = Path(path).stat().st_size
+    processed, reported = 0, time.monotonic()
+    print(f"Verifying SHA-256: {Path(path).name} ({size / 1e9:.2f} GB)", flush=True)
     with Path(path).open("rb") as stream:
         for block in iter(lambda: stream.read(8 * 1024 * 1024), b""):
             digest.update(block)
+            processed += len(block)
+            if time.monotonic() - reported >= 5:
+                print(f"  Verified {processed / 1e9:.2f}/{size / 1e9:.2f} GB", flush=True)
+                reported = time.monotonic()
     return digest.hexdigest()
+
+
+def identity(path, asset):
+    stat = path.stat()
+    return {
+        "revision": PINS["pack_revision"],
+        "sha256": asset["sha256"],
+        "bytes": stat.st_size,
+        "mtime_ns": stat.st_mtime_ns,
+        "ctime_ns": stat.st_ctime_ns,
+        "inode": stat.st_ino,
+    }
+
+
+def receipt_path(path):
+    return path.with_name(path.name + ".verified.json")
+
+
+def remember(path, asset):
+    receipt = receipt_path(path)
+    pending = receipt.with_suffix(".tmp")
+    pending.write_text(json.dumps(identity(path, asset)), encoding="utf-8")
+    pending.replace(receipt)
+
+
+def verify_existing(path, asset, force=False):
+    before = identity(path, asset)
+    if before["bytes"] != asset["bytes"]:
+        raise RuntimeError(f"Size mismatch: {path}. Move this file aside and rerun.")
+    if not force:
+        try:
+            if json.loads(receipt_path(path).read_text(encoding="utf-8")) == before:
+                print(f"Reusing verified asset: {path.name}", flush=True)
+                return
+        except (OSError, ValueError):
+            pass
+    if sha256(path) != asset["sha256"] or identity(path, asset) != before:
+        raise RuntimeError(
+            f"Checksum mismatch or file changed: {path}. Move this file aside and rerun."
+        )
+    remember(path, asset)
 
 
 def run(*args, cwd=None):
     subprocess.run(list(args), cwd=cwd, check=True)
 
 
-def download(asset):
+def download(asset, force_verify=False):
     target = STATE / "assets" / asset["name"]
     target.parent.mkdir(parents=True, exist_ok=True)
     if target.exists():
-        if sha256(target) != asset["sha256"]:
-            raise RuntimeError(f"Checksum mismatch: {target}. Move this file aside and rerun.")
+        verify_existing(target, asset, force=force_verify)
         return target
     partial = target.with_name(target.name + ".part")
     remaining = max(0, asset["bytes"] - (partial.stat().st_size if partial.exists() else 0))
@@ -42,19 +91,20 @@ def download(asset):
     url = f"https://huggingface.co/{PINS['pack_repo']}/resolve/{PINS['pack_revision']}/{asset['name']}"
     print(f"Downloading {asset['name']}", flush=True)
     run("curl", "-fL", "--retry", "3", "--retry-delay", "2", "-C", "-", "-o", str(partial), url)
-    if sha256(partial) != asset["sha256"]:
+    if partial.stat().st_size != asset["bytes"] or sha256(partial) != asset["sha256"]:
         partial.unlink()
         raise RuntimeError(
             f"Downloaded checksum mismatch: {asset['name']}. Rerun to download again."
         )
     partial.replace(target)
+    remember(target, asset)
     return target
 
 
-def prepare(source_only=False):
+def prepare(source_only=False, force_verify=False):
     for asset in PINS["assets"]:
         if not (source_only and asset["name"].endswith(".gguf")):
-            download(asset)
+            download(asset, force_verify=force_verify)
     source = STATE / "speech.cpp"
     if not source.exists():
         source.mkdir(parents=True)
@@ -93,4 +143,10 @@ if __name__ == "__main__":
     parser.add_argument(
         "--source-only", action="store_true", help="Skip model weights for build checks."
     )
-    prepare(parser.parse_args().source_only)
+    parser.add_argument(
+        "--verify-assets",
+        action="store_true",
+        help="Rehash even unchanged, previously verified assets.",
+    )
+    args = parser.parse_args()
+    prepare(args.source_only, args.verify_assets or os.environ.get("DRAMA_VERIFY_ASSETS") == "1")
